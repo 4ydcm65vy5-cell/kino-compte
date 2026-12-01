@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="robots" content="noindex">
+<title>KINO — Mon compte</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #071019; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; padding: 24px 16px; color: #fff; }
+  .card { width: 100%; max-width: 420px; background: rgba(255,255,255,0.03); border: 1px solid rgba(41,200,232,0.25); border-radius: 22px; padding: 30px 26px; }
+  .logo { color: #29C8E8; font-weight: 900; font-size: 14px; letter-spacing: 0.3em; margin-bottom: 6px; }
+  .who { display: inline-block; font-size: 12px; font-weight: 700; color: #29C8E8; border: 1px solid #29C8E8; border-radius: 999px; padding: 2px 11px; margin-bottom: 18px; }
+  .ic { width: 58px; height: 58px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 28px; font-weight: 900; margin: 6px 0 14px; background: #0b3a46; color: #29C8E8; }
+  .ic.bad { background: #2a1018; color: #ff8ba0; }
+  h1 { font-size: 22px; font-weight: 900; margin: 0 0 8px; }
+  p { color: #9eb8cb; font-size: 15px; line-height: 1.55; margin: 0 0 18px; }
+  label { display: block; color: #9eb8cb; font-size: 13px; margin-bottom: 6px; }
+  input { width: 100%; border-radius: 14px; background: rgba(255,255,255,0.04); border: 1px solid rgba(41,200,232,0.3); color: #fff; padding: 14px; font-size: 16px; margin-bottom: 14px; }
+  input:focus { outline: none; border-color: #29C8E8; }
+  .hint { font-size: 12px; color: #6f8a9b; margin: -6px 0 14px; }
+  .err { border: 1px solid #ff5c74; background: #2a1018; color: #ff8ba0; border-radius: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.45; margin-bottom: 14px; }
+  button { width: 100%; border-radius: 14px; background: #29C8E8; color: #071019; border: none; padding: 16px; font-size: 16px; font-weight: 800; cursor: pointer; }
+  button:disabled { opacity: 0.55; cursor: default; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="logo">KINO</div>
+    <div id="content"><p>Chargement…</p></div>
+  </div>
+
+<script>
+// Page ouverte depuis les mails KINO (Supabase) : confirmation du compte, nouveau mot de passe,
+// changement d'email, lien expire. Les informations arrivent dans l'adresse (apres le #).
+const SUPABASE_URL = 'https://csroamdnrpcrhukshkgz.supabase.co';
+const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNzcm9hbWRucnBjcmh1a3Noa2d6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzUwNTMzOTEsImV4cCI6MjA5MDYyOTM5MX0.jFagM2Qjvcrd0ClTeO7GtNws2cvezzgwoy4AxRd8Pq8';
+
+const content = document.getElementById('content');
+const params = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+const query = new URLSearchParams(window.location.search || '');
+const accessToken = params.get('access_token');
+const type = params.get('type');
+const errorCode = params.get('error_code') || query.get('error_code');
+const errorDescription = params.get('error_description') || query.get('error_description');
+// on retire le jeton de l'adresse (il ne doit pas rester dans l'historique ni etre copie)
+if (window.location.hash) history.replaceState(null, '', window.location.pathname);
+
+function esc(s) { return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function jwtPayload(t) { try { return JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch (e) { return {}; } }
+
+// Qui est-ce ? fiche patient, fiche kine, ou a defaut les infos donnees a l'inscription
+let who = { role: '', prenom: '', email: '' };
+async function detectWho() {
+  if (!accessToken) return;
+  const pl = jwtPayload(accessToken);
+  const meta = pl.user_metadata || {};
+  who.email = pl.email || '';
+  const h = { apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + accessToken };
+  try {
+    const r = await fetch(SUPABASE_URL + '/rest/v1/patients?id=eq.' + pl.sub + '&select=prenom', { headers: h });
+    const rows = r.ok ? await r.json() : [];
+    if (rows.length) { who.role = 'patient'; who.prenom = rows[0].prenom || ''; return; }
+  } catch (e) { /* on continue */ }
+  try {
+    const r = await fetch(SUPABASE_URL + '/rest/v1/kines?id=eq.' + pl.sub + '&select=prenom', { headers: h });
+    const rows = r.ok ? await r.json() : [];
+    if (rows.length) { who.role = 'kine'; who.prenom = rows[0].prenom || ''; return; }
+  } catch (e) { /* on continue */ }
+  // compte tout neuf (fiche creee a la 1re connexion) : infos donnees a l'inscription
+  if (meta.rpps) who.role = 'kine';
+  else if (meta.date_naissance || meta.genre) who.role = 'patient';
+  else if (meta.prenom) who.role = 'kine';
+  who.prenom = meta.prenom || '';
+}
+
+function badge() {
+  if (who.role === 'patient') return '<div class="who">Compte patient</div>';
+  if (who.role === 'kine') return '<div class="who">Compte praticien</div>';
+  return '';
+}
+function hello() { return who.prenom ? 'Bonjour ' + esc(who.prenom) + ', ' : ''; }
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+
+function renderConfirmed() {
+  const body = who.role === 'kine'
+    ? cap(hello() + 'votre adresse email est vérifiée. Connectez-vous dans l’app KINO ou sur un PC KINO. Votre compte sera actif dès sa validation par KINO.')
+    : cap(hello() + 'votre adresse email est vérifiée. Vous pouvez fermer cette page et vous connecter dans l’app KINO.');
+  content.innerHTML = badge() + '<div class="ic">✓</div><h1>Votre compte est confirmé</h1><p>' + body + '</p>';
+}
+
+function renderEmailChanged() {
+  content.innerHTML = badge() + '<div class="ic">✓</div><h1>Adresse email modifiée</h1><p>Votre nouvelle adresse est enregistrée. Vous pouvez fermer cette page.</p>';
+}
+
+function renderPasswordForm(errorMsg) {
+  content.innerHTML = badge()
+    + '<h1>Nouveau mot de passe</h1>'
+    + (who.email ? '<p style="margin-bottom:16px">' + esc(who.email) + '</p>' : '')
+    + '<label for="pwd">Nouveau mot de passe</label><input id="pwd" type="password" autocomplete="new-password">'
+    + '<div class="hint">6 caractères minimum</div>'
+    + '<label for="pwd2">Confirmer le mot de passe</label><input id="pwd2" type="password" autocomplete="new-password">'
+    + (errorMsg ? '<div class="err">' + errorMsg + '</div>' : '')
+    + '<button id="ok">Valider</button>';
+  document.getElementById('ok').addEventListener('click', submitPassword);
+  document.getElementById('pwd2').addEventListener('keydown', (e) => { if (e.key === 'Enter') submitPassword(); });
+}
+
+// traduit la vraie reponse de Supabase
+function passwordError(status, data) {
+  const t = ((data && (data.error_code || data.code || '')) + ' ' + (data && (data.msg || data.message || data.error_description || '')) ).toLowerCase();
+  if (t.includes('same_password') || t.includes('different from the old')) return 'Ce mot de passe est le même que l’ancien. Choisissez-en un autre.';
+  if (t.includes('weak_password') || t.includes('at least') || t.includes('password should')) return 'Mot de passe trop faible (6 caractères minimum).';
+  if (status === 401 || status === 403 || t.includes('jwt') || t.includes('session') || t.includes('expired')) return 'EXPIRED';
+  if (status === 429) return 'Trop d’essais. Patientez une minute puis réessayez.';
+  return 'Le mot de passe n’a pas pu être enregistré. Réessayez dans un instant.';
+}
+
+async function submitPassword() {
+  const pwd = document.getElementById('pwd').value;
+  const pwd2 = document.getElementById('pwd2').value;
+  if (pwd.length < 6) return renderPasswordForm('Mot de passe trop court (6 caractères minimum).');
+  if (pwd !== pwd2) return renderPasswordForm('Les deux mots de passe ne sont pas identiques.');
+  const btn = document.getElementById('ok');
+  btn.disabled = true; btn.textContent = 'Enregistrement…';
+  try {
+    const r = await fetch(SUPABASE_URL + '/auth/v1/user', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', apikey: SUPABASE_ANON_KEY, Authorization: 'Bearer ' + accessToken },
+      body: JSON.stringify({ password: pwd }),
+    });
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({}));
+      const msg = passwordError(r.status, data);
+      return msg === 'EXPIRED' ? renderInvalid(true) : renderPasswordForm(msg);
+    }
+    content.innerHTML = badge() + '<div class="ic">✓</div><h1>Mot de passe changé</h1><p>Vous pouvez fermer cette page et vous connecter avec votre nouveau mot de passe' + (who.role === 'kine' ? ', dans l’app ou sur un PC KINO.' : ' dans l’app KINO.') + '</p>';
+  } catch (e) {
+    renderPasswordForm('Pas de connexion Internet. Vérifiez votre réseau puis réessayez.');
+  }
+}
+
+function renderInvalid(expiredDuringForm) {
+  let detail = 'Il a expiré (valable 24 h) ou a déjà servi.';
+  if (!expiredDuringForm && errorCode && errorCode !== 'otp_expired' && errorDescription) {
+    detail = 'Il n’est pas valide.';
+  }
+  content.innerHTML = '<div class="ic bad">!</div><h1>Ce lien ne marche plus</h1><p>' + detail
+    + ' Demandez un nouveau mail depuis l’écran de connexion : « Mot de passe oublié ? » pour changer de mot de passe, ou « Renvoyer le mail » pour confirmer votre compte.</p>';
+}
+
+(async () => {
+  if (errorCode || !accessToken) return renderInvalid(false);
+  await detectWho();
+  if (type === 'recovery') return renderPasswordForm();
+  if (type === 'email_change') return renderEmailChanged();
+  if (type === 'signup' || type === 'invite' || type === 'magiclink') return renderConfirmed();
+  renderInvalid(false);
+})();
+</script>
+</body>
+</html>
